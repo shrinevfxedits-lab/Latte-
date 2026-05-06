@@ -1,0 +1,159 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
+local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+
+local Window = Library:CreateWindow({
+    Title = 'latte',
+    Center = true,
+    AutoShow = true,
+    TabGuiNavigation = true,
+    MenuFadeTime = 0.15
+})
+
+Library.AccentColor = Color3.fromRGB(0, 160, 255)
+Library.MainColor = Color3.fromRGB(15, 15, 15)
+Library.BackgroundColor = Color3.fromRGB(10, 10, 10)
+Library.OutlineColor = Color3.fromRGB(40, 40, 40)
+
+local Tabs = {
+    Aimbot = Window:AddTab('aimbot'),
+    Visuals = Window:AddTab('visuals'),
+    Settings = Window:AddTab('settings')
+}
+
+local AimMain = Tabs.Aimbot:AddLeftGroupbox("main")
+local AimSettings = Tabs.Aimbot:AddRightGroupbox("settings")
+
+AimMain:AddToggle("SilentAim", {Text = "silent aim", Default = false})
+AimMain:AddToggle("AimActive", {Text = "mouse aimbot", Default = false})
+AimMain:AddToggle("AimSticky", {Text = "sticky", Default = true})
+AimMain:AddToggle("AimVisible", {Text = "visible only", Default = true})
+
+AimSettings:AddSlider("AimSmooth", {Text = "smoothing", Min = 0, Max = 1, Default = 0.2, Rounding = 2})
+AimSettings:AddSlider("AimFOV", {Text = "field of view", Min = 0, Max = 600, Default = 150})
+AimSettings:AddLabel("keybind"):AddKeyPicker("AimBind", {Default = "MouseButton2", Mode = "Hold"})
+
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 1
+fovCircle.NumSides = 100
+fovCircle.Color = Library.AccentColor
+fovCircle.Filled = false
+fovCircle.ZIndex = -1
+
+local EspBox = Tabs.Visuals:AddLeftGroupbox("esp")
+EspBox:AddToggle("EspActive", {Text = "enabled", Default = false})
+EspBox:AddLabel("fill"):AddColorPicker("FillCol", {Default = Color3.fromRGB(0, 160, 255)})
+EspBox:AddLabel("outline"):AddColorPicker("OutCol", {Default = Color3.fromRGB(255, 255, 255)})
+
+local Logo = Drawing.new("Text")
+Logo.Text = "LE"
+Logo.Size = 64
+Logo.Center = true
+Logo.Outline = true
+Logo.Color = Color3.fromRGB(255, 255, 255)
+Logo.Transparency = 0.4
+Logo.Visible = false
+Logo.ZIndex = -2
+
+local function IsVisible(part)
+    if not Library.Toggles.AimVisible.Value then return true end
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = {LocalPlayer.Character, part.Parent}
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    local result = workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, params)
+    return result == nil
+end
+
+local function GetTarget()
+    local best, dist = nil, Library.Options.AimFOV.Value
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("Humanoid") and plr.Character.Humanoid.Health > 0 then
+            local part = plr.Character:FindFirstChild("Head")
+            if part then
+                local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                local mag = (Vector2.new(pos.X, pos.Y) - UIS:GetMouseLocation()).Magnitude
+                if onScreen and mag < dist and IsVisible(part) then
+                    dist = mag
+                    best = part
+                end
+            end
+        end
+    end
+    return best
+end
+
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+
+mt.__namecall = newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    local args = {...}
+    if method == "FireServer" and Library.Toggles.SilentAim.Value then
+        if tostring(self) == "RemoteEvent" or tostring(self) == "BulletEvent" or tostring(self) == "ShootEvent" then 
+            local target = GetTarget()
+            if target then
+                args[1] = target.Position 
+                return self:FireServer(unpack(args))
+            end
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+setreadonly(mt, true)
+
+local Angle = 0
+RunService.RenderStepped:Connect(function(dt)
+    fovCircle.Visible = (Library.Toggles.AimActive.Value or Library.Toggles.SilentAim.Value)
+    fovCircle.Radius = Library.Options.AimFOV.Value
+    fovCircle.Position = UIS:GetMouseLocation()
+    if Library.Toggled then
+        Logo.Visible = true
+        Angle = Angle + dt * 1.5
+        local screen = Camera.ViewportSize / 2
+        Logo.Position = Vector2.new(screen.X + math.cos(Angle) * 35, screen.Y + math.sin(Angle) * 35)
+    else
+        Logo.Visible = false
+    end
+    if Library.Toggles.AimActive.Value and Library.Keybinds.AimBind.Value then
+        local target = GetTarget()
+        if target then
+            local pos = Camera:WorldToViewportPoint(target.Position)
+            local mouse = UIS:GetMouseLocation()
+            mousemoverel((pos.X - mouse.X) * (1.1 - Library.Options.AimSmooth.Value), (pos.Y - mouse.Y) * (1.1 - Library.Options.AimSmooth.Value))
+        end
+    end
+end)
+
+local function ApplyESP(plr)
+    local char = plr.Character or plr.CharacterAdded:Wait()
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "le_outline"
+    highlight.Parent = char
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    RunService.RenderStepped:Connect(function()
+        if not plr.Parent or not char.Parent then highlight:Destroy() return end
+        highlight.Enabled = Library.Toggles.EspActive.Value
+        highlight.FillColor = Library.Options.FillCol.Value
+        highlight.OutlineColor = Library.Options.OutCol.Value
+    end)
+end
+
+for _, p in ipairs(Players:GetPlayers()) do if p ~= LocalPlayer then ApplyESP(p) end end
+Players.PlayerAdded:Connect(function(p) if p ~= LocalPlayer then ApplyESP(p) end end)
+
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({'AimBind'})
+SaveManager:BuildFolderTree()
+SaveManager:BuildConfigSection(Tabs.Settings)
+
+Library:Notify("latte loaded")
